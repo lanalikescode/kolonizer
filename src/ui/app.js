@@ -37,7 +37,7 @@ const store = {
 
 let S = null;                 // game state
 let me = 0;                   // human seat
-let ui = { mode: null, busy: false, speed: 600, gen: 0 };
+let ui = { mode: null, busy: false, speed: 200, offerMs: 5000, gen: 0 };
 let tradeCtx = { turn: -1, tried: new Set() };
 
 // ------------------------------------------------------------------ menu
@@ -52,7 +52,8 @@ function renderMenu() {
   const cfg = store.get(CFG_KEY) || {};
   $('#cfg-name').value = cfg.name || 'You';
   $('#cfg-count').value = String(cfg.count || 3);
-  $('#cfg-speed').value = String(cfg.speed || 600);
+  $('#cfg-speed').value = String(cfg.speed || 200);
+  $('#cfg-offer').value = String(cfg.offerMs || 5000);
   $('#cfg-random-order').checked = !!cfg.randomOrder;
   const drawBots = () => {
     const n = +$('#cfg-count').value;
@@ -89,7 +90,8 @@ function startNew() {
   const name = $('#cfg-name').value.trim() || 'You';
   const randomOrder = $('#cfg-random-order').checked;
   ui.speed = +$('#cfg-speed').value;
-  store.set(CFG_KEY, { name, count: n, levels, speed: ui.speed, randomOrder });
+  ui.offerMs = +$('#cfg-offer').value;
+  store.set(CFG_KEY, { name, count: n, levels, speed: ui.speed, offerMs: ui.offerMs, randomOrder });
   let seats = [{ name, bot: null }, ...levels.map((l, i) => ({ name: BOT_NAMES[i], bot: l }))];
   if (randomOrder) seats = seats.map(x => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
   S = newGame({ players: seats });
@@ -101,7 +103,9 @@ function continueSaved() {
   const saved = store.get(SAVE_KEY);
   if (!saved) return;
   S = saved;
-  ui.speed = (store.get(CFG_KEY) || {}).speed || 600;
+  const cfg = store.get(CFG_KEY) || {};
+  ui.speed = cfg.speed || 200;
+  ui.offerMs = cfg.offerMs || 5000;
   begin();
 }
 
@@ -218,23 +222,60 @@ async function runBot(p) {
 
 async function resolveBotOffer(offer) {
   const from = offer.from;
-  const humanCan = canAfford(S.players[me].res, offer.get);
-  let humanAccepts = false;
-  if (humanCan) {
-    humanAccepts = await askModal(
-      `${S.players[from].name} offers a trade`,
-      el('div', {},
-        el('p', {}, el('b', {}, 'You get: '), resText(offer.give)),
-        el('p', {}, el('b', {}, 'You give: '), resText(offer.get)),
-        offer.accepters.length ? el('p', { class: 'muted' }, `${offer.accepters.map(a => S.players[a].name).join(', ')} would also accept.`) : null),
-      [['Decline', false], ['Accept', true]]);
-  }
+  const terms = `${resText(offer.give)} for ${resText(offer.get)}`;
+  // Only stop for the human if they can actually take the deal; bot-to-bot trades stay instant.
+  const humanAccepts = canAfford(S.players[me].res, offer.get) ? await offerPopup(offer) : false;
   const to = humanAccepts ? me : offer.accepters.length ? pickPartner(S, offer.accepters) : -1;
   if (to < 0) {
     logLocal(`${S.players[from].name} offered ${fmtRes(offer.give)} for ${fmtRes(offer.get)} — no takers`);
     return;
   }
-  try { applyAction(S, { type: 'trade', to, give: offer.give, get: offer.get }); } catch (e) { console.warn(e); }
+  try {
+    applyAction(S, { type: 'trade', to, give: offer.give, get: offer.get });
+    feed(`${S.players[from].name} ⇄ ${to === me ? 'you' : S.players[to].name}: ${terms}`);
+  } catch (e) { console.warn(e); }
+}
+
+/** Colonist-style popup: resolves true (accept) / false (decline or timeout). Board stays usable. */
+function offerPopup(offer) {
+  return new Promise(resolve => {
+    const box = $('#offer');
+    const bar = el('i');
+    let done = false;
+    const finish = v => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      box.hidden = true;
+      box.innerHTML = '';
+      resolve(v);
+    };
+    box.innerHTML = '';
+    setStatus(`${S.players[offer.from].name} offers you a trade`);
+    box.append(...[
+      el('div', { class: 'who' }, `${S.players[offer.from].name} wants to trade`),
+      el('div', { class: 'terms' },
+        el('span', {}, el('small', {}, 'You get'), resText(offer.give)),
+        el('span', {}, el('small', {}, 'You give'), resText(offer.get))),
+      offer.accepters.length ? el('div', { class: 'muted' }, `${offer.accepters.map(a => S.players[a].name).join(', ')} accepted`) : null,
+      el('div', { class: 'btns' },
+        el('button', { onclick: () => finish(false) }, 'Decline'),
+        el('button', { class: 'primary', onclick: () => finish(true) }, 'Accept')),
+      el('div', { class: 'bar' }, bar)].filter(Boolean));
+    box.hidden = false;
+    bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: ui.offerMs, easing: 'linear', fill: 'forwards' });
+    const timer = setTimeout(() => finish(false), ui.offerMs);
+    pendingOfferCancel = () => finish(false);
+  });
+}
+let pendingOfferCancel = null;
+
+function feed(msg) {
+  const box = $('#feed');
+  const item = el('div', {}, msg);
+  box.append(item);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => item.remove(), 1800);
 }
 
 function logLocal(msg) { S.log.push({ turn: S.turn, msg }); }
@@ -609,7 +650,7 @@ function toast(msg) {
 
 $('#btn-new').onclick = startNew;
 $('#btn-continue').onclick = continueSaved;
-$('#btn-menu').onclick = () => { ui.gen++; ui.busy = false; closeModal(); renderMenu(); };
+$('#btn-menu').onclick = () => { ui.gen++; ui.busy = false; pendingOfferCancel && pendingOfferCancel(); closeModal(); renderMenu(); };
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !modalBlocking) closeModal(); });
 
 renderMenu();

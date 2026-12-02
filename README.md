@@ -35,7 +35,7 @@ Modelled on chess engines: strength = how far ahead the bot searches.
 
 Ratings are **measured, not guessed**: `npm run calibrate [games] [workers]` plays bot-vs-bot 4-player games with random level mixes, converts finishing order into pairwise results and fits Elo (Bradley–Terry), anchored at Beginner = 800. Output goes to `src/ai/ratings.js` and is shown in the menu.
 
-Bots trade: they propose 1:1 / 2:1 offers to everyone when it improves their turn, and evaluate your offers against their own position (stronger bots refuse to feed a player on 8+ points).
+Bots trade: they propose 1:1 / 2:1 offers to everyone when it improves their turn. Bot-to-bot deals happen instantly; offers you can afford pop up colonist-style with a countdown (3/5/8 s, set in the menu) while the game waits for you, and evaluate your offers against their own position (stronger bots refuse to feed a player on 8+ points).
 
 ## Code
 

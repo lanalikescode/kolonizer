@@ -1,6 +1,6 @@
 // Offline support: precache every file the game needs, serve cache-first.
 // Bump VERSION whenever any file changes so clients pick up the update.
-const VERSION = 'kolonizer-v1';
+const VERSION = 'kolonizer-v2';
 const FILES = [
   './',
   './index.html',
